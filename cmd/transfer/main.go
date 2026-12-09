@@ -28,7 +28,7 @@ Usage:
 
 Configuration is read from the environment and an optional .env file.
 CLIENT_ID, FORWARD_FROM_EMAIL, and FORWARD_TO_EMAIL select the account and recipient.
-INITIAL_SYNC=all (default) forwards existing and new mail; INITIAL_SYNC=new starts with new mail only.
+INITIAL_SYNC=new (default) starts with new mail only; INITIAL_SYNC=all explicitly includes existing mail.
 `
 
 func main() {

@@ -15,4 +15,7 @@ func TestHelpDoesNotLoadCredentials(t *testing.T) {
 	if !strings.Contains(out.String(), "transfer login") {
 		t.Fatal("missing login command")
 	}
+	if !strings.Contains(out.String(), "INITIAL_SYNC=new (default)") {
+		t.Fatal("unexpected initial sync default in help")
+	}
 }

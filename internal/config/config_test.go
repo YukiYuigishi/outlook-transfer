@@ -22,7 +22,7 @@ func TestDefaults(t *testing.T) {
 	if err := c.ValidateServe(); err != nil {
 		t.Fatal(err)
 	}
-	if c.OnlyNew || c.Mailbox != "INBOX" || c.BatchSize != 200 || c.JobTimeout != 3*time.Minute {
+	if !c.OnlyNew || c.Mailbox != "INBOX" || c.BatchSize != 200 || c.JobTimeout != 3*time.Minute {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 }
@@ -60,10 +60,21 @@ func TestConfigurationValidation(t *testing.T) {
 	}
 }
 
-func TestOnlyNew(t *testing.T) {
-	c, err := parse(env(map[string]string{"INITIAL_SYNC": "new"}))
-	if err != nil || !c.OnlyNew {
-		t.Fatalf("OnlyNew=%v, err=%v", c.OnlyNew, err)
+func TestInitialSync(t *testing.T) {
+	for _, test := range []struct {
+		value   string
+		onlyNew bool
+	}{
+		{"", true},
+		{"new", true},
+		{"all", false},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			c, err := parse(env(map[string]string{"INITIAL_SYNC": test.value}))
+			if err != nil || c.OnlyNew != test.onlyNew {
+				t.Fatalf("OnlyNew=%v, want %v, err=%v", c.OnlyNew, test.onlyNew, err)
+			}
+		})
 	}
 }
 

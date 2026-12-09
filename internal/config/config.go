@@ -143,10 +143,10 @@ func parse(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	switch value("INITIAL_SYNC", "all") {
-	case "all":
+	switch value("INITIAL_SYNC", "new") {
 	case "new":
 		config.OnlyNew = true
+	case "all":
 	default:
 		return Config{}, errors.New("INITIAL_SYNC must be all or new")
 	}

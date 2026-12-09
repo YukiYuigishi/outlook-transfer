@@ -31,7 +31,9 @@ mise run transfer login
 
 ## 起動と停止
 
-既定の `INITIAL_SYNC=all` では初回起動時に既存のメールも転送する。今後受信するメールだけを転送する場合は、データベースを初期化する前に `INITIAL_SYNC=new` を設定する。転送先を確認してから起動する。
+既定の `INITIAL_SYNC=new` では、初回の走査で既存メールの UID 上限を記録し、それ以降の新着メールだけを転送する。既存メールも転送する場合は、初回起動前に `INITIAL_SYNC=all` を明示する。既存メールの一括転送は送信制限の対象となることがあるため、事前に [Exchange Online の送信制限](https://learn.microsoft.com/en-us/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits) と転送先を確認する。
+
+`INITIAL_SYNC` は初回の走査にのみ適用される。既に SQLite へ登録されたジョブや走査位置は、この設定を変更しても取り消されない。
 
 ホストで実行する場合:
 
@@ -59,7 +61,7 @@ docker compose down
 | `IMAP_MAILBOX` | `INBOX` | 対象のフォルダー |
 | `IMAP_ADDR` | `outlook.office365.com:993` | Microsoft の IMAP TLS エンドポイント |
 | `SMTP_ADDR` | `smtp.office365.com:587` | Microsoft の SMTP STARTTLS エンドポイント（Outlook.com の場合は `smtp-mail.outlook.com:587` も指定可能） |
-| `INITIAL_SYNC` | `all` | `all` は既存を含む、`new` は初回起動後のメールのみ |
+| `INITIAL_SYNC` | `new` | `new` は初回走査後のメールのみ、`all` は既存メールも転送 |
 | `POLL_INTERVAL` | `1m` | メールボックスを確認する間隔 |
 | `IMAP_SCAN_BATCH` | `200` | 1回の走査で調べる UID の範囲の幅 |
 | `IO_TIMEOUT` | `1m` | ネットワーク操作のタイムアウト |
@@ -76,7 +78,7 @@ docker compose down
 
 SQLite には River のジョブ、IMAP の UIDVALIDITY と UID、走査位置、転送結果を保存する。ジョブ登録と走査位置の更新は同じトランザクションで行う。ジョブ実行時に `BODY.PEEK[]` で対象メールを読み取り、SMTP で転送する。原文、件名、添付ファイルはアプリケーションの DB・ファイル・ログに保存しない。元のメールを既読にしたり削除したりする操作も行わない。
 
-SMTP サーバーが受理した転送は SQLite に記録し、通常の再起動や再走査では再送を避ける。ただし、SMTP が受理してから DB の記録を確定するまでにプロセスが停止した場合、再試行によって同じメールを送る可能性がある（at-least-once）。元メールが削除された場合やサイズ上限を超えた場合、転送をスキップする。UIDVALIDITY が変わった場合は古い UID のジョブをスキップし、新しい UID の範囲を走査する。このとき、既に転送したメールが新しい UID を持つ場合は再送される可能性がある。
+SMTP サーバーが受理した転送は SQLite に記録し、通常の再起動や再走査では再送を避ける。ただし、SMTP が受理してから DB の記録を確定するまでにプロセスが停止した場合、再試行によって同じメールを送る可能性がある（at-least-once）。元メールが削除された場合やサイズ上限を超えた場合、転送をスキップする。UIDVALIDITY が変わった場合は古い UID のジョブをスキップし、`INITIAL_SYNC` にかかわらず新しい UID の範囲を走査する。このとき、既に転送したメールが新しい UID を持つ場合は再送される可能性がある。
 
 データベースは転送元、フォルダー、転送先との組み合わせに紐付ける。設定を変更して別の転送を始める場合には別の `DB_PATH` を使用する。1つのデータベースとトークンファイルに対して、サービスは1プロセスで運用する。SQLite ファイルとトークンは Git やコンテナイメージに含めない。
 
