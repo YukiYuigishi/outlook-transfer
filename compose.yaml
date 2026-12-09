@@ -1,5 +1,6 @@
 services:
   transfer:
+    image: ghcr.io/yukiyuigishi/outlook-transfer:${IMAGE_TAG:-main}
     build: .
     env_file: .env
     environment:

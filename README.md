@@ -26,6 +26,7 @@ docker compose exec transfer /transfer status
 ```
 
 ホストで実行する場合は `mise run transfer serve`。
+ビルド済みイメージの利用方法は [設定リファレンス](docs/configuration.md#container-images) を参照。
 
 既定では新着メールのみを転送する。
 
