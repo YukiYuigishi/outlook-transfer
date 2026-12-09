@@ -1,0 +1,4 @@
+- notifydで進捗を報告
+- apokeを使用して検証を行う
+- 適切な粒度でconventional commit
+- subagentにタスクをオフロードしてprimary agentはコンテキストを節約

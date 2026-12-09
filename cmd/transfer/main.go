@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/yukiyuigishi/outlook-transfer/internal/auth"
+	"github.com/yukiyuigishi/outlook-transfer/internal/config"
+	"github.com/yukiyuigishi/outlook-transfer/internal/mailio"
+	"github.com/yukiyuigishi/outlook-transfer/internal/service"
+)
+
+const usage = `outlook-transfer — forward mail from an authorized Microsoft account
+
+Usage:
+  transfer login    Sign in interactively and save the OAuth token
+  transfer serve    Run the persistent forwarding queue (default)
+  transfer status   Show the persisted mail transfer status as JSON
+  transfer --help   Show this help
+
+Configuration is read from the environment and an optional .env file.
+CLIENT_ID, FORWARD_FROM_EMAIL, and FORWARD_TO_EMAIL select the account and recipient.
+INITIAL_SYNC=all (default) forwards existing and new mail; INITIAL_SYNC=new starts with new mail only.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	if err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "transfer:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
+	command := "serve"
+	if len(args) > 0 {
+		command = args[0]
+	}
+	if len(args) > 1 {
+		return errors.New("unexpected arguments; use transfer --help")
+	}
+	switch command {
+	case "help", "-h", "--help":
+		_, err := io.WriteString(out, usage)
+		return err
+	case "login", "serve", "status":
+	default:
+		return errors.New("unknown command; use transfer --help")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if command == "status" {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		status, err := service.ReadStatus(ctx, cfg.DBPath)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(status)
+	}
+
+	credentials := auth.Config{
+		ClientID:    cfg.ClientID,
+		Email:       cfg.SourceEmail,
+		Tenant:      cfg.Tenant,
+		RedirectURI: cfg.RedirectURI,
+		TokenFile:   cfg.TokenFile,
+	}
+	if command == "login" {
+		if err := cfg.ValidateLogin(); err != nil {
+			return err
+		}
+		return auth.Login(ctx, credentials, out)
+	}
+	if err := cfg.ValidateServe(); err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewTextHandler(diagnostics, nil))
+	return serve(ctx, cfg, credentials, logger)
+}
+
+func serve(ctx context.Context, cfg config.Config, credentials auth.Config, logger *slog.Logger) (err error) {
+	tokens, err := auth.Open(credentials)
+	if err != nil {
+		return err
+	}
+	mail, err := mailio.New(mailio.Config{
+		Email:           cfg.SourceEmail,
+		Destination:     cfg.DestinationEmail,
+		IMAPAddr:        cfg.IMAPAddr,
+		SMTPAddr:        cfg.SMTPAddr,
+		MaxMessageBytes: cfg.MaxMessageBytes,
+		Timeout:         cfg.IOTimeout,
+	}, tokens)
+	if err != nil {
+		return err
+	}
+	svc, err := service.Open(ctx, service.Config{
+		DBPath:           cfg.DBPath,
+		SourceEmail:      cfg.SourceEmail,
+		DestinationEmail: cfg.DestinationEmail,
+		Mailbox:          cfg.Mailbox,
+		PollInterval:     cfg.PollInterval,
+		BatchSize:        cfg.BatchSize,
+		OnlyNew:          cfg.OnlyNew,
+		JobTimeout:       cfg.JobTimeout,
+	}, mail, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, svc.Close()) }()
+	logger.Info("forwarding service started")
+	return svc.Run(ctx)
+}

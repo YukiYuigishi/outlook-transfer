@@ -1,12 +1,19 @@
 [tools]
 go = "1.27.5"
 staticcheck = "2026.2.2"
+sqlc = "1.31.1"
+"go:github.com/riverqueue/river/cmd/river" = "v0.51.2"
 
 [settings]
 go.set_gobin = false
 
 [env]
 GOTOOLCHAIN = "local"
+CGO_ENABLED = "0"
+
+[tasks.generate]
+description = "Generate Go database queries with sqlc"
+run = "sqlc generate"
 
 [tasks.fmt]
 description = "Format Go source files"
@@ -43,3 +50,7 @@ run = "go run ./cmd/apoke request /health --expect-status 200"
 [tasks.check]
 description = "Run static analysis, tests, builds and the apoke smoke test"
 depends = ["lint", "test", "build", "smoke"]
+
+[tasks."container:build"]
+description = "Build the minimal Linux transfer container"
+run = "docker build -t outlook-transfer:local ."
