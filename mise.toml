@@ -1,0 +1,45 @@
+[tools]
+go = "1.27.5"
+staticcheck = "2026.2.2"
+
+[settings]
+go.set_gobin = false
+
+[env]
+GOTOOLCHAIN = "local"
+
+[tasks.fmt]
+description = "Format Go source files"
+run = "go fmt ./..."
+
+[tasks.lint]
+description = "Run go vet and Staticcheck"
+run = ["go vet ./...", "staticcheck ./..."]
+
+[tasks.test]
+description = "Run Go tests"
+run = "go test ./..."
+
+[tasks.build]
+description = "Build commands into bin/"
+run = ["mkdir -p bin", "go build -o bin/ ./cmd/..."]
+
+[tasks.transfer]
+description = "Run the transfer command"
+run = "go run ./cmd/transfer"
+raw = true
+raw_args = true
+
+[tasks.apoke]
+description = "Run apoke with the supplied arguments"
+run = "go run ./cmd/apoke"
+raw = true
+raw_args = true
+
+[tasks.smoke]
+description = "Verify the health endpoint with apoke"
+run = "go run ./cmd/apoke request /health --expect-status 200"
+
+[tasks.check]
+description = "Run static analysis, tests, builds and the apoke smoke test"
+depends = ["lint", "test", "build", "smoke"]
