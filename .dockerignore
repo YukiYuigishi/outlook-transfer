@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+.agents
+.codex
+.aws
+bin/
+data/
+mise.local.toml
+.mise.local.toml
+*.sqlite3
+*.sqlite3-*
+token.json

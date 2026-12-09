@@ -1,0 +1,6 @@
+- notifydで進捗を報告
+- apokeを使用して検証を行う
+- 適切な粒度でconventional commit
+- subagentにタスクをオフロードしてprimary agentはコンテキストを節約
+- slog.Loggerを明示的に渡し、slog.SetDefaultは禁止
+- テストは簡潔になる場合にtestifyを使用可

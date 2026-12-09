@@ -1,3 +1,10 @@
 /bin/
+/data/
+/.env
+/.env.*
+!/.env.template
+*.sqlite3
+*.sqlite3-*
+/token.json
 /mise.local.toml
 /.mise.local.toml

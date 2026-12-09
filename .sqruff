@@ -1,0 +1,9 @@
+[sqruff]
+dialect = sqlite
+max_line_length = 100
+
+[sqruff:indentation]
+tab_space_size = 4
+
+[sqruff:rules:capitalisation.keywords]
+capitalisation_policy = upper
