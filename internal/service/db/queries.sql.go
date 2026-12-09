@@ -12,9 +12,10 @@ import (
 const advanceCursor = `-- name: AdvanceCursor :execrows
 UPDATE mailbox_state
 SET uid_validity = ?1, last_uid = ?2
-WHERE singleton_id = 1
-  AND uid_validity = ?3
-  AND last_uid = ?4
+WHERE
+    singleton_id = 1
+    AND uid_validity = ?3
+    AND last_uid = ?4
 `
 
 type AdvanceCursorParams struct {
@@ -89,9 +90,10 @@ func (q *Queries) EnsureMailboxState(ctx context.Context, arg EnsureMailboxState
 const finishDelivery = `-- name: FinishDelivery :execrows
 UPDATE deliveries
 SET status = ?1, reason = ?2, finished_at = unixepoch()
-WHERE uid_validity = ?3
-  AND uid = ?4
-  AND status = 'pending'
+WHERE
+    uid_validity = ?3
+    AND uid = ?4
+    AND status = 'pending'
 `
 
 type FinishDeliveryParams struct {

@@ -3,6 +3,7 @@ go = "1.27.5"
 staticcheck = "2026.2.2"
 sqlc = "1.31.1"
 "go:github.com/riverqueue/river/cmd/river" = "v0.51.2"
+"github:quarylabs/sqruff" = "0.44.0"
 
 [settings]
 go.set_gobin = false
@@ -19,8 +20,17 @@ run = "sqlc generate"
 description = "Format Go source files"
 run = "go fmt ./..."
 
+[tasks."fmt:sql"]
+description = "Format SQLite SQL and regenerate sqlc code"
+run = ["sqruff fix --parsing-errors internal/service", "sqlc generate"]
+
+[tasks."lint:sql"]
+description = "Lint SQLite SQL and verify generated sqlc code"
+run = ["sqruff lint --parsing-errors internal/service", "sqlc diff"]
+
 [tasks.lint]
-description = "Run go vet and Staticcheck"
+description = "Run SQL lint, go vet and Staticcheck"
+depends = ["lint:sql"]
 run = ["go vet ./...", "staticcheck ./..."]
 
 [tasks.test]
@@ -48,7 +58,7 @@ description = "Verify the health endpoint with apoke"
 run = "go run ./cmd/apoke request /health --expect-status 200"
 
 [tasks.check]
-description = "Run static analysis, tests, builds and the apoke smoke test"
+description = "Run Go and SQL lint, tests, builds and the apoke smoke test"
 depends = ["lint", "test", "build", "smoke"]
 
 [tasks."container:build"]

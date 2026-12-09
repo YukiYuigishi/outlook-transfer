@@ -84,7 +84,9 @@ SMTP サーバーが受理した転送は SQLite に記録し、通常の再起�
 
 ```sh
 mise run generate                      # SQLC の Go コードを生成
-mise run check                         # go vet、Staticcheck、test、build、apoke
+mise run fmt:sql                       # SQL を整形し、SQLC の Go コードを再生成
+mise run lint:sql                      # Sqruff と SQLC の生成結果を検査
+mise run check                         # Go・SQL の lint、test、build、apoke
 mise run apoke request /health --expect-status 200
 mise run apoke request /status         # SQLite の転送状況を読み取る
 mise exec -- river --help              # River の運用 CLI

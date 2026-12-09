@@ -11,8 +11,19 @@ CREATE TABLE mailbox_state (
 CREATE TABLE deliveries (
     uid_validity INTEGER NOT NULL CHECK (uid_validity BETWEEN 1 AND 4294967295),
     uid INTEGER NOT NULL CHECK (uid BETWEEN 1 AND 4294967295),
-    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'forwarded', 'skipped', 'failed')),
-    reason TEXT NOT NULL DEFAULT '' CHECK (reason IN ('', 'message_gone', 'uid_validity_changed', 'message_too_large', 'fetch_failed', 'smtp_failed')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (
+        status IN ('pending', 'forwarded', 'skipped', 'failed')
+    ),
+    reason TEXT NOT NULL DEFAULT '' CHECK (
+        reason IN (
+            '',
+            'message_gone',
+            'uid_validity_changed',
+            'message_too_large',
+            'fetch_failed',
+            'smtp_failed'
+        )
+    ),
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     finished_at INTEGER,
     PRIMARY KEY (uid_validity, uid)
