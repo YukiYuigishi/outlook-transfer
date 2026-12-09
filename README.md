@@ -1,41 +1,33 @@
 # outlook-transfer
 
-Microsoft 365 / Outlook.com のメールを IMAP4 と SMTP AUTH（OAuth 2.0）で転送するサービス。
+Microsoft 365 / Outlook.com のメールを IMAP4 と SMTP AUTH（OAuth 2.0）を使用して本文を保存せず転送するサービス。
 
-## Setup
+[![CI](https://github.com/YukiYuigishi/outlook-transfer/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/YukiYuigishi/outlook-transfer/actions/workflows/ci.yaml)
+
+## Quick start
+
+[Microsoft Entra のアプリ登録](docs/setup.md#microsoft-entra)、mise、Docker Compose を用意する。
 
 ```sh
-mise install
+git clone https://github.com/YukiYuigishi/outlook-transfer.git
+cd outlook-transfer
+mise install --locked
 test -f .env || cp .env.template .env
 ```
 
-`.env` を [設定リファレンス](docs/configuration.md) に従って編集する。
+`.env` の `CLIENT_ID`、`FORWARD_FROM_EMAIL`、`FORWARD_TO_EMAIL` を設定する。必要に応じて [UID/GID](docs/setup.md#container-identity) も設定する。ログイン時は表示された URL を同じ端末のブラウザで開いて認可する。
 
 ```sh
 mise run transfer login
+docker compose pull
+docker compose up -d --no-build
 ```
 
-表示された URL で認可する。
+起動後の状態確認は `docker compose exec transfer /transfer status`。
 
-## Run
+## Documentation
 
-```sh
-docker compose up -d --build
-docker compose logs -f transfer
-docker compose exec transfer /transfer status
-```
-
-ホストで実行する場合は `mise run transfer serve`。
-ビルド済みイメージの利用方法は [設定リファレンス](docs/configuration.md#container-images) を参照。
-
-既定では新着メールのみを転送する。
-
-## Development
-
-```sh
-mise run check
-mise run fmt:sql
-mise run fmt:ci
-mise run apoke request /health --expect-status 200
-mise run apoke request /status
-```
+- [セットアップ](docs/setup.md)
+- [設定リファレンス](docs/configuration.md)
+- [運用](docs/operations.md)
+- [開発](docs/development.md)
