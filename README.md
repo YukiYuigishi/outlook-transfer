@@ -1,6 +1,6 @@
 # outlook-transfer
 
-Microsoft 365 / Outlook.com のメールを IMAP4 と SMTP AUTH（OAuth 2.0）で転送するサービス。元のメールは `.eml` 添付として転送され、本文はローカルに保存しない。
+Microsoft 365 / Outlook.com のメールを IMAP4 と SMTP AUTH（OAuth 2.0）で転送するサービス。
 
 ## Setup
 
