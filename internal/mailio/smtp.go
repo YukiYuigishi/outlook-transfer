@@ -118,7 +118,7 @@ func (c *Client) Forward(ctx context.Context, raw []byte, deliveryID string) err
 		return ErrMessageTooLarge
 	}
 	if strings.TrimSpace(deliveryID) == "" {
-		return errors.New("delivery identifier is required")
+		return operationFailure("SMTP submission", "invalid_input", "missing_delivery_identifier")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
@@ -138,14 +138,14 @@ func (c *Client) Forward(ctx context.Context, raw []byte, deliveryID string) err
 	}
 	defer client.Close()
 	if ok, _ := client.Extension("STARTTLS"); !ok {
-		return errors.New("SMTP server does not support required STARTTLS")
+		return operationFailure("SMTP TLS handshake", "tls_error", "starttls_unavailable")
 	}
 	if err := client.StartTLS(tlsConfig(c.smtpHost)); err != nil {
 		return safeError(ctx, "SMTP TLS handshake", err)
 	}
 	state, ok := client.TLSConnectionState()
 	if !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
-		return errors.New("SMTP TLS peer was not verified")
+		return operationFailure("SMTP TLS handshake", "tls_error", "peer_not_verified")
 	}
 	auth := &smtpXOAUTH2{xoauth2: xoauth2{user: c.cfg.Email, token: token}, host: c.smtpHost}
 	if err := client.Auth(auth); err != nil {

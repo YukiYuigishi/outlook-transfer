@@ -2,20 +2,15 @@ package main
 
 import (
 	"bytes"
-	"io"
-	"strings"
+	"log/slog"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestHelpDoesNotLoadCredentials(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(t.Context(), []string{"--help"}, &out, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "transfer login") {
-		t.Fatal("missing login command")
-	}
-	if !strings.Contains(out.String(), "INITIAL_SYNC=new (default)") {
-		t.Fatal("unexpected initial sync default in help")
-	}
+	require.NoError(t, run(t.Context(), []string{"--help"}, &out, slog.New(slog.DiscardHandler)))
+	require.Contains(t, out.String(), "transfer login")
+	require.Contains(t, out.String(), "INITIAL_SYNC=new (default)")
 }

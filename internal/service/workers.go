@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -56,8 +57,8 @@ type scanWorker struct {
 	service *Service
 }
 
-func (w *scanWorker) Work(ctx context.Context, _ *river.Job[scanArgs]) error {
-	more, err := w.service.scanOnce(ctx)
+func (w *scanWorker) Work(ctx context.Context, job *river.Job[scanArgs]) error {
+	more, err := w.service.scanOnce(ctx, job.JobRow)
 	if err != nil {
 		return err
 	}
@@ -68,22 +69,43 @@ func (w *scanWorker) Work(ctx context.Context, _ *river.Job[scanArgs]) error {
 	return nil
 }
 
-func (s *Service) scanOnce(ctx context.Context) (bool, error) {
+func (s *Service) scanOnce(ctx context.Context, job *rivertype.JobRow) (more bool, err error) {
+	logger := workerLogger(s.logger, scanArgs{}.Kind(), job)
+	var cursor mailio.Cursor
+	phase, reason := "load_cursor", "database_error"
+	var diagnostic []slog.Attr
+	defer func() {
+		if err == nil {
+			return
+		}
+		if diagnostic == nil {
+			diagnostic = []slog.Attr{slog.String("reason", reason)}
+			if ctx.Err() != nil {
+				diagnostic = mailio.DiagnosticAttrs(ctx.Err())
+			}
+		}
+		logger := logger.With(slog.Uint64("uid_validity", uint64(cursor.UIDValidity)), slog.Uint64("last_uid", uint64(cursor.LastUID)))
+		logJobFailure(ctx, logger, job, "mailbox scan failed", phase, diagnostic...)
+	}()
 	state, err := s.queries.GetMailboxState(ctx)
 	if err != nil {
 		return false, fmt.Errorf("load mailbox cursor: %w", err)
 	}
-	cursor := mailio.Cursor{UIDValidity: uint32(state.UidValidity), LastUID: uint32(state.LastUid)}
+	cursor = mailio.Cursor{UIDValidity: uint32(state.UidValidity), LastUID: uint32(state.LastUid)}
+	phase = "discover"
 	result, err := s.mail.Discover(ctx, s.cfg.Mailbox, cursor, s.cfg.BatchSize, s.cfg.OnlyNew)
 	if err != nil {
+		diagnostic = mailio.DiagnosticAttrs(err)
 		return false, safeMailError(ctx, "mailbox scan failed")
 	}
+	phase, reason = "validate_scan", "invalid_scan_result"
 	if err := validateScan(cursor, result, s.cfg.BatchSize, s.cfg.OnlyNew); err != nil {
 		return false, err
 	}
 
 	// The cursor and River jobs must commit together. If job insertion or the
 	// transaction fails, the next scan observes the original cursor.
+	phase, reason = "enqueue", "database_error"
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin scan transaction: %w", err)
@@ -100,6 +122,7 @@ func (s *Service) scanOnce(ctx context.Context) (bool, error) {
 	if n != 1 {
 		return false, errors.New("mailbox cursor changed during scan")
 	}
+	queued := 0
 	for _, uid := range result.UIDs {
 		n, err := queries.InsertDelivery(ctx, db.InsertDeliveryParams{UidValidity: int64(result.UIDValidity), Uid: int64(uid)})
 		if err != nil {
@@ -115,10 +138,17 @@ func (s *Service) scanOnce(ctx context.Context) (bool, error) {
 		if insert.UniqueSkippedAsDuplicate {
 			return false, errors.New("delivery job already exists without its metadata")
 		}
+		queued++
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit scan transaction: %w", err)
 	}
+	level := slog.LevelDebug
+	if queued > 0 || cursor.UIDValidity != result.UIDValidity {
+		level = slog.LevelInfo
+	}
+	logger.LogAttrs(ctx, level, "mailbox scan completed", slog.String("outcome", "completed"), slog.Uint64("uid_validity", uint64(result.UIDValidity)),
+		slog.Uint64("last_uid", uint64(result.LastUID)), slog.Int("queued", queued), slog.Bool("more", result.More))
 	return result.More, nil
 }
 
@@ -158,25 +188,31 @@ type forwardWorker struct {
 func (w *forwardWorker) Work(ctx context.Context, job *river.Job[forwardArgs]) error {
 	s := w.service
 	ref := mailio.Ref{UIDValidity: job.Args.UIDValidity, UID: job.Args.UID}
+	logger := w.jobLogger(job, ref)
 	if ref.UIDValidity == 0 || ref.UID == 0 {
+		logger.LogAttrs(ctx, slog.LevelWarn, "mail forwarding canceled", slog.String("outcome", "canceled"), slog.String("reason", "invalid_delivery_identifier"))
 		return river.JobCancel(errors.New("invalid delivery identifier"))
 	}
 	delivery, err := s.queries.GetDelivery(ctx, db.GetDeliveryParams{UidValidity: int64(ref.UIDValidity), Uid: int64(ref.UID)})
 	if errors.Is(err, sql.ErrNoRows) {
+		logger.LogAttrs(ctx, slog.LevelWarn, "mail forwarding canceled", slog.String("outcome", "canceled"), slog.String("reason", "delivery_metadata_missing"))
 		return river.JobCancel(errors.New("delivery metadata is missing"))
 	}
 	if err != nil {
+		logJobFailure(ctx, logger, job.JobRow, "mail forwarding attempt failed", "load_delivery", slog.String("reason", "database_error"))
 		return fmt.Errorf("load delivery: %w", err)
 	}
 	if delivery.Status != "pending" {
+		logger.LogAttrs(ctx, slog.LevelDebug, "mail forwarding already finalized", slog.String("outcome", "already_finalized"))
 		return nil // already finalized, including if a previous attempt committed
 	}
 	state, err := s.queries.GetMailboxState(ctx)
 	if err != nil {
+		logJobFailure(ctx, logger, job.JobRow, "mail forwarding attempt failed", "load_cursor", slog.String("reason", "database_error"))
 		return fmt.Errorf("load mailbox generation: %w", err)
 	}
 	if state.UidValidity != int64(ref.UIDValidity) {
-		return s.finishDelivery(ctx, ref, "skipped", "uid_validity_changed")
+		return w.finish(ctx, job, ref, "skipped", "uid_validity_changed")
 	}
 
 	raw, err := s.mail.Fetch(ctx, s.cfg.Mailbox, ref)
@@ -185,20 +221,20 @@ func (w *forwardWorker) Work(ctx context.Context, job *river.Job[forwardArgs]) e
 	if err != nil {
 		switch {
 		case errors.Is(err, mailio.ErrMessageGone):
-			return s.finishDelivery(ctx, ref, "skipped", "message_gone")
+			return w.finish(ctx, job, ref, "skipped", "message_gone")
 		case errors.Is(err, mailio.ErrUIDValidityChanged):
-			return s.finishDelivery(ctx, ref, "skipped", "uid_validity_changed")
+			return w.finish(ctx, job, ref, "skipped", "uid_validity_changed")
 		case errors.Is(err, mailio.ErrMessageTooLarge):
-			return s.finishDelivery(ctx, ref, "skipped", "message_too_large")
+			return w.finish(ctx, job, ref, "skipped", "message_too_large")
 		default:
-			return w.failAttempt(ctx, job, ref, "fetch_failed", "message fetch failed")
+			return w.failAttempt(ctx, job, ref, "fetch", "fetch_failed", "message fetch failed", err)
 		}
 	}
 	if err := s.mail.Forward(ctx, raw, s.deliveryID(ref)); err != nil {
 		if errors.Is(err, mailio.ErrMessageTooLarge) {
-			return s.finishDelivery(ctx, ref, "skipped", "message_too_large")
+			return w.finish(ctx, job, ref, "skipped", "message_too_large")
 		}
-		return w.failAttempt(ctx, job, ref, "smtp_failed", "SMTP submission failed")
+		return w.failAttempt(ctx, job, ref, "smtp", "smtp_failed", "SMTP submission failed", err)
 	}
 
 	// SMTP and SQLite cannot be committed atomically. Once SMTP accepts the
@@ -206,10 +242,12 @@ func (w *forwardWorker) Work(ctx context.Context, job *river.Job[forwardArgs]) e
 	// context. A crash before this update may still cause a repeat submission.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.finishDelivery(commitCtx, ref, "forwarded", "")
+	return w.finish(commitCtx, job, ref, "forwarded", "")
 }
 
-func (w *forwardWorker) failAttempt(ctx context.Context, job *river.Job[forwardArgs], ref mailio.Ref, reason, message string) error {
+func (w *forwardWorker) failAttempt(ctx context.Context, job *river.Job[forwardArgs], ref mailio.Ref, phase, reason, message string, cause error) error {
+	logger := w.jobLogger(job, ref)
+	diagnostic := mailio.DiagnosticAttrs(cause)
 	// A job deadline can be the very reason for its last failed attempt. Use
 	// a short independent context to record exhaustion even in that case.
 	// Do not finalize merely because a service shutdown interrupted the job.
@@ -217,10 +255,52 @@ func (w *forwardWorker) failAttempt(ctx context.Context, job *river.Job[forwardA
 		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := w.service.finishDelivery(commitCtx, ref, "failed", reason); err != nil {
+			logger.LogAttrs(ctx, slog.LevelError, "mail forwarding failure could not be finalized",
+				append([]slog.Attr{slog.String("phase", phase), slog.String("outcome", "finalization_failed")}, diagnostic...)...)
 			return err
 		}
 	}
+	logJobFailure(ctx, logger, job.JobRow, "mail forwarding attempt failed", phase, diagnostic...)
 	return safeMailError(ctx, message)
+}
+
+func (w *forwardWorker) finish(ctx context.Context, job *river.Job[forwardArgs], ref mailio.Ref, status, reason string) error {
+	logger := w.jobLogger(job, ref)
+	if err := w.service.finishDelivery(ctx, ref, status, reason); err != nil {
+		logJobFailure(ctx, logger, job.JobRow, "mail forwarding state could not be persisted", "persist_delivery",
+			slog.String("reason", "database_error"), slog.String("intended_status", status))
+		return err
+	}
+	if status == "forwarded" {
+		logger.LogAttrs(ctx, slog.LevelInfo, "message forwarded", slog.String("outcome", "forwarded"))
+	} else {
+		logger.LogAttrs(ctx, slog.LevelInfo, "message skipped", slog.String("outcome", status), slog.String("reason", reason))
+	}
+	return nil
+}
+
+func (w *forwardWorker) jobLogger(job *river.Job[forwardArgs], ref mailio.Ref) *slog.Logger {
+	return workerLogger(w.service.logger, forwardArgs{}.Kind(), job.JobRow).With(
+		slog.Uint64("uid_validity", uint64(ref.UIDValidity)), slog.Uint64("uid", uint64(ref.UID)))
+}
+
+func workerLogger(logger *slog.Logger, kind string, job *rivertype.JobRow) *slog.Logger {
+	logger = logger.With(slog.String("job_kind", kind))
+	if job != nil {
+		logger = logger.With(slog.Int64("job_id", job.ID), slog.Int("attempt", job.Attempt), slog.Int("max_attempts", job.MaxAttempts))
+	}
+	return logger
+}
+
+func logJobFailure(ctx context.Context, logger *slog.Logger, job *rivertype.JobRow, message, phase string, diagnostic ...slog.Attr) {
+	level, outcome := slog.LevelWarn, "retry"
+	if errors.Is(ctx.Err(), context.Canceled) {
+		level, outcome = slog.LevelDebug, "interrupted"
+	} else if job != nil && job.Attempt >= job.MaxAttempts {
+		level, outcome = slog.LevelError, "failed"
+	}
+	attrs := append([]slog.Attr{slog.String("phase", phase), slog.String("outcome", outcome)}, diagnostic...)
+	logger.LogAttrs(ctx, level, message, attrs...)
 }
 
 func (s *Service) finishDelivery(ctx context.Context, ref mailio.Ref, status, reason string) error {

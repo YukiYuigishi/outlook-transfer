@@ -39,7 +39,7 @@ func (s *imapSession) readLine() (string, error) {
 	for {
 		part, err := s.reader.ReadSlice('\n')
 		if len(line)+len(part) > maxIMAPLine {
-			return "", errIMAPResponse
+			return "", invalidResponse("line_too_long")
 		}
 		line = append(line, part...)
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -51,18 +51,18 @@ func (s *imapSession) readLine() (string, error) {
 		break
 	}
 	if len(line) < 2 || line[len(line)-2] != '\r' {
-		return "", errIMAPResponse
+		return "", invalidResponse("line_missing_crlf")
 	}
 	text := string(line[:len(line)-2])
 	if strings.ContainsAny(text, "\x00\r\n") {
-		return "", errIMAPResponse
+		return "", invalidResponse("invalid_line_characters")
 	}
 	return text, nil
 }
 
 func (s *imapSession) writeLine(line string) error {
 	if len(line) > maxIMAPLine || strings.ContainsAny(line, "\x00\r\n") {
-		return errors.New("invalid IMAP command")
+		return failure("invalid_input", "invalid_imap_command")
 	}
 	line += "\r\n"
 	n, err := io.WriteString(s.conn, line)
@@ -84,24 +84,27 @@ func field(text string) (head, tail string) {
 
 func parseNumber(text string, bits int) (uint64, error) {
 	if text == "" {
-		return 0, errIMAPResponse
+		return 0, invalidResponse("missing_number")
 	}
 	for _, r := range text {
 		if r < '0' || r > '9' {
-			return 0, errIMAPResponse
+			return 0, invalidResponse("invalid_number")
 		}
 	}
 	n, err := strconv.ParseUint(text, 10, bits)
 	if err != nil {
-		return 0, errIMAPResponse
+		return 0, invalidResponse("number_out_of_range")
 	}
 	return n, nil
 }
 
 func parseUID(text string) (uint32, error) {
 	n, err := parseNumber(text, 32)
-	if err != nil || n == 0 {
-		return 0, errIMAPResponse
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, invalidResponse("zero_uid")
 	}
 	return uint32(n), nil
 }
@@ -122,15 +125,17 @@ func taggedCompletion(line, tag string) (string, error) {
 	actualTag, rest := field(line)
 	status, text := field(rest)
 	if actualTag != tag {
-		return "", errIMAPResponse
+		return "", invalidResponse("tag_mismatch")
 	}
 	switch strings.ToUpper(status) {
 	case "OK":
 		return text, nil
-	case "NO", "BAD":
-		return "", errors.New("IMAP command rejected")
+	case "NO":
+		return "", failure("command_rejected", "tagged_no")
+	case "BAD":
+		return "", failure("command_rejected", "tagged_bad")
 	default:
-		return "", errIMAPResponse
+		return "", invalidResponse("unexpected_tag_status")
 	}
 }
 
@@ -142,11 +147,11 @@ func (s *imapSession) authenticate(user, token string) error {
 	greeting, ok := strings.CutPrefix(line, "* ")
 	status, text := field(greeting)
 	if !ok || !strings.EqualFold(status, "OK") {
-		return errors.New("IMAP authentication greeting rejected")
+		return failure("authentication_error", "greeting_rejected")
 	}
 	code, caps := responseCode(text)
 	if code == "!INVALID" {
-		return errIMAPResponse
+		return invalidResponse("malformed_response_code")
 	}
 	var initialResponse bool
 	if code == "CAPABILITY" {
@@ -177,11 +182,11 @@ func (s *imapSession) authenticate(user, token string) error {
 		}
 		if continuation, ok := strings.CutPrefix(line, "+"); ok {
 			if continuation != "" && continuation[0] != ' ' {
-				return errIMAPResponse
+				return invalidResponse("malformed_auth_continuation")
 			}
 			if !sent {
 				if strings.TrimSpace(continuation) != "" && strings.TrimSpace(continuation) != "=" {
-					return errIMAPResponse
+					return invalidResponse("unexpected_initial_auth_challenge")
 				}
 				if err := s.writeLine(encoded); err != nil {
 					return err
@@ -190,7 +195,7 @@ func (s *imapSession) authenticate(user, token string) error {
 				continue
 			}
 			if rejected {
-				return errIMAPResponse
+				return invalidResponse("repeated_auth_challenge")
 			}
 			rejected = true
 			// XOAUTH2's failure challenge may require an empty final reply.
@@ -214,7 +219,7 @@ func (s *imapSession) authenticate(user, token string) error {
 			return err
 		}
 		if !sent || rejected {
-			return errors.New("IMAP authentication did not complete")
+			return failure("authentication_error", "auth_exchange_incomplete")
 		}
 		return nil
 	}
@@ -242,23 +247,23 @@ func (s *imapSession) parseUntagged(text string, expectedUID uint32, maxBody int
 	case "OK", "NO", "BAD", "CAPABILITY", "FLAGS", "SEARCH":
 		return imapResponse{kind: kind, text: rest}, nil
 	case "BYE":
-		return imapResponse{}, errors.New("IMAP server closed the session")
+		return imapResponse{}, failure("connection_closed", "server_bye")
 	}
 	seq, err := parseNumber(first, 32)
 	if err != nil {
-		return imapResponse{}, errIMAPResponse
+		return imapResponse{}, invalidResponse("unsupported_untagged_response")
 	}
 	command, text := field(rest)
 	kind = strings.ToUpper(command)
 	switch kind {
 	case "EXISTS", "RECENT", "EXPUNGE":
 		if text != "" || (kind == "EXPUNGE" && seq == 0) {
-			return imapResponse{}, errIMAPResponse
+			return imapResponse{}, invalidResponse("malformed_mailbox_event")
 		}
 		return imapResponse{kind: kind}, nil
 	case "FETCH":
 		if seq == 0 {
-			return imapResponse{}, errIMAPResponse
+			return imapResponse{}, invalidResponse("zero_fetch_sequence")
 		}
 		fetch, err := s.parseFetch(text, expectedUID, maxBody)
 		if err != nil {
@@ -266,7 +271,7 @@ func (s *imapSession) parseUntagged(text string, expectedUID uint32, maxBody int
 		}
 		return imapResponse{kind: "FETCH", fetch: fetch}, nil
 	default:
-		return imapResponse{}, errIMAPResponse
+		return imapResponse{}, invalidResponse("unsupported_untagged_response")
 	}
 }
 
@@ -279,24 +284,24 @@ func ignoreMailboxEvent(response imapResponse) error {
 			return nil
 		}
 	}
-	return errIMAPResponse
+	return invalidResponse("unexpected_mailbox_event")
 }
 
 func (s *imapSession) checkSelectedValidity(text string) error {
 	code, arg := responseCode(text)
 	switch code {
 	case "!INVALID":
-		return errIMAPResponse
+		return invalidResponse("malformed_response_code")
 	case "UIDVALIDITY":
 		n, err := parseUID(arg)
 		if err != nil {
-			return err
+			return invalidResponse("invalid_uidvalidity")
 		}
 		if s.selectedValidity != 0 && n != s.selectedValidity {
 			return ErrUIDValidityChanged
 		}
 	case "READ-WRITE":
-		return errors.New("IMAP server did not examine mailbox read-only")
+		return invalidResponse("mailbox_not_read_only")
 	}
 	return nil
 }
@@ -368,7 +373,7 @@ func (p *fetchParser) atom() (string, error) {
 		i = len(p.text)
 	}
 	if i == 0 {
-		return "", errIMAPResponse
+		return "", invalidResponse("missing_fetch_atom")
 	}
 	result := p.text[:i]
 	p.text = p.text[i:]
@@ -377,7 +382,7 @@ func (p *fetchParser) atom() (string, error) {
 
 func (p *fetchParser) skipFlatList() error {
 	if !p.take('(') {
-		return errIMAPResponse
+		return invalidResponse("missing_fetch_list")
 	}
 	for !p.take(')') {
 		if _, err := p.atom(); err != nil {
@@ -389,7 +394,7 @@ func (p *fetchParser) skipFlatList() error {
 
 func (p *fetchParser) quoted() ([]byte, error) {
 	if !p.take('"') {
-		return nil, errIMAPResponse
+		return nil, invalidResponse("missing_quoted_fetch_value")
 	}
 	var out []byte
 	for len(p.text) != 0 {
@@ -400,37 +405,40 @@ func (p *fetchParser) quoted() ([]byte, error) {
 		}
 		if ch == '\\' {
 			if len(p.text) == 0 || (p.text[0] != '\\' && p.text[0] != '"') {
-				return nil, errIMAPResponse
+				return nil, invalidResponse("invalid_quoted_escape")
 			}
 			ch = p.text[0]
 			p.text = p.text[1:]
 		}
 		out = append(out, ch)
 	}
-	return nil, errIMAPResponse
+	return nil, invalidResponse("unterminated_quoted_fetch_value")
 }
 
 func (p *fetchParser) body(maxBytes int64) ([]byte, bool, error) {
 	p.trim()
 	if len(p.text) == 0 {
-		return nil, false, errIMAPResponse
+		return nil, false, invalidResponse("missing_body_value")
 	}
 	if p.text[0] == '{' {
 		// A server literal marker must be the exact suffix before CRLF,
 		// with a decimal nonnegative byte count and no other modifiers.
 		if !strings.HasSuffix(p.text, "}") {
-			return nil, false, errIMAPResponse
+			return nil, false, invalidResponse("malformed_literal_marker")
 		}
 		n, err := parseNumber(p.text[1:len(p.text)-1], 63)
 		if err != nil {
-			return nil, false, err
+			return nil, false, invalidResponse("invalid_literal_length")
 		}
 		if int64(n) > maxBytes {
 			return nil, false, ErrMessageTooLarge
 		}
 		raw := make([]byte, int(n))
-		if _, err := io.ReadFull(p.session.reader, raw); err != nil {
-			return nil, false, err
+		if read, err := io.ReadFull(p.session.reader, raw); err != nil {
+			diagnostic := classifyError(err)
+			diagnostic.detail = "literal_read_failed"
+			diagnostic.sizes = &sizeComparison{expected: int64(n), actual: int64(read)}
+			return nil, false, diagnostic
 		}
 		p.text, err = p.session.readLine()
 		return raw, true, err
@@ -444,7 +452,7 @@ func (p *fetchParser) body(maxBytes int64) ([]byte, bool, error) {
 	}
 	value, err := p.atom()
 	if err != nil || !strings.EqualFold(value, "NIL") {
-		return nil, false, errIMAPResponse
+		return nil, false, invalidResponse("unsupported_body_value")
 	}
 	return nil, false, nil
 }
@@ -452,20 +460,20 @@ func (p *fetchParser) body(maxBytes int64) ([]byte, bool, error) {
 func (s *imapSession) parseFetch(text string, expectedUID uint32, maxBody int64) (*fetchedMessage, error) {
 	p := fetchParser{session: s, text: text}
 	if !p.take('(') {
-		return nil, errIMAPResponse
+		return nil, invalidResponse("missing_fetch_list")
 	}
 	f := new(fetchedMessage)
 	fields := 0
 	for !p.take(')') {
 		name, err := p.atom()
 		if err != nil || len(p.text) == 0 || p.text[0] != ' ' {
-			return nil, errIMAPResponse
+			return nil, invalidResponse("malformed_fetch_attribute")
 		}
 		fields++
 		switch strings.ToUpper(name) {
 		case "UID":
 			if f.uid != 0 {
-				return nil, errIMAPResponse
+				return nil, invalidResponse("duplicate_fetch_uid")
 			}
 			value, err := p.atom()
 			if err != nil {
@@ -473,11 +481,11 @@ func (s *imapSession) parseFetch(text string, expectedUID uint32, maxBody int64)
 			}
 			f.uid, err = parseUID(value)
 			if err != nil {
-				return nil, err
+				return nil, invalidResponse("invalid_fetch_uid")
 			}
 		case "RFC822.SIZE":
 			if f.hasSize {
-				return nil, errIMAPResponse
+				return nil, invalidResponse("duplicate_message_size")
 			}
 			value, err := p.atom()
 			if err != nil {
@@ -485,12 +493,18 @@ func (s *imapSession) parseFetch(text string, expectedUID uint32, maxBody int64)
 			}
 			size, err := parseNumber(value, 63)
 			if err != nil {
-				return nil, err
+				return nil, invalidResponse("invalid_message_size")
 			}
 			f.size, f.hasSize = int64(size), true
 		case "BODY[]":
-			if maxBody < 0 || expectedUID == 0 || f.bodyField || (f.uid != 0 && f.uid != expectedUID) {
-				return nil, errIMAPResponse
+			if f.bodyField {
+				return nil, invalidResponse("duplicate_body")
+			}
+			if maxBody < 0 || expectedUID == 0 {
+				return nil, invalidResponse("unexpected_body_attribute")
+			}
+			if f.uid != 0 && f.uid != expectedUID {
+				return nil, invalidResponse("unexpected_fetch_uid")
 			}
 			f.bodyField = true
 			f.body, f.hasBody, err = p.body(maxBody)
@@ -498,7 +512,7 @@ func (s *imapSession) parseFetch(text string, expectedUID uint32, maxBody int64)
 				if errors.Is(err, ErrMessageTooLarge) && f.uid == 0 {
 					// UID may follow the oversized literal. Its identity
 					// is then unknown: don't permanently skip this UID.
-					return nil, errIMAPResponse
+					return nil, invalidResponse("oversize_body_without_uid")
 				}
 				return nil, err
 			}
@@ -511,14 +525,16 @@ func (s *imapSession) parseFetch(text string, expectedUID uint32, maxBody int64)
 				return nil, err
 			}
 		default:
-			return nil, errIMAPResponse
+			// Do not expose the unrecognized attribute name; it can contain
+			// arbitrary remote text.
+			return nil, invalidResponse("unsupported_fetch_attribute")
 		}
 		if len(p.text) == 0 || (p.text[0] != ' ' && p.text[0] != ')') {
-			return nil, errIMAPResponse
+			return nil, invalidResponse("malformed_fetch_separator")
 		}
 	}
 	if fields == 0 || strings.TrimSpace(p.text) != "" {
-		return nil, errIMAPResponse
+		return nil, invalidResponse("malformed_fetch_list")
 	}
 	return f, nil
 }

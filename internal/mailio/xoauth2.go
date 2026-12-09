@@ -1,7 +1,6 @@
 package mailio
 
 import (
-	"errors"
 	"net/smtp"
 	"strings"
 )
@@ -19,7 +18,7 @@ func (a *xoauth2) Start() (string, []byte, error) {
 
 func (a *xoauth2) Next(_ []byte) ([]byte, error) {
 	if a.challenged {
-		return nil, errors.New("unexpected repeated XOAUTH2 challenge")
+		return nil, failure("authentication_error", "repeated_auth_challenge")
 	}
 	a.challenged = true
 	// A failed OAuth exchange may require an empty response to its final
@@ -34,20 +33,20 @@ type smtpXOAUTH2 struct {
 
 func (a *smtpXOAUTH2) Start(server *smtp.ServerInfo) (string, []byte, error) {
 	if !server.TLS || !strings.EqualFold(a.host, server.Name) {
-		return "", nil, errors.New("XOAUTH2 requires verified TLS to the configured host")
+		return "", nil, failure("tls_error", "peer_not_verified")
 	}
 	for _, mechanism := range server.Auth {
 		if strings.EqualFold(mechanism, "XOAUTH2") {
 			return a.xoauth2.Start()
 		}
 	}
-	return "", nil, errors.New("SMTP server does not advertise XOAUTH2")
+	return "", nil, failure("authentication_error", "xoauth2_unavailable")
 }
 
 func (a *smtpXOAUTH2) Next(challenge []byte, more bool) ([]byte, error) {
 	if !more {
 		if a.challenged {
-			return nil, errors.New("unexpected successful XOAUTH2 result after rejection")
+			return nil, failure("authentication_error", "unexpected_auth_success")
 		}
 		return nil, nil
 	}

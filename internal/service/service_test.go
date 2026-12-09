@@ -107,7 +107,7 @@ func TestScanRollbackAndRestart(t *testing.T) {
 		WHEN NEW.kind = 'forward_mail' BEGIN SELECT RAISE(ABORT, 'test enqueue failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.scanOnce(t.Context()); err == nil {
+	if _, err := s.scanOnce(t.Context(), nil); err == nil {
 		t.Fatal("expected insertion failure")
 	}
 	checkStatus(t, cfg, Status{})
@@ -122,7 +122,7 @@ func TestScanRollbackAndRestart(t *testing.T) {
 		{UIDValidity: 7, LastUID: 6, Pending: 3},
 		{UIDValidity: 7, LastUID: 7, Pending: 4},
 	} {
-		more, err := s.scanOnce(t.Context())
+		more, err := s.scanOnce(t.Context(), nil)
 		if err != nil || more != (i != 2) {
 			t.Fatalf("scan %d: more=%v, err=%v", i, more, err)
 		}
@@ -132,7 +132,7 @@ func TestScanRollbackAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = openTestService(t, cfg, mail)
-	if more, err := s.scanOnce(t.Context()); err != nil || more {
+	if more, err := s.scanOnce(t.Context(), nil); err != nil || more {
 		t.Fatalf("scan after restart: more=%v, err=%v", more, err)
 	}
 	checkStatus(t, cfg, Status{UIDValidity: 7, LastUID: 7, Pending: 4})
@@ -233,7 +233,7 @@ func TestBatchSizeBound(t *testing.T) {
 func TestFinishDeliveryIdempotence(t *testing.T) {
 	cfg := testConfig(t)
 	s := openTestService(t, cfg, fakeMail{discover: discoverSnapshot(1, 1, 1)})
-	if _, err := s.scanOnce(t.Context()); err != nil {
+	if _, err := s.scanOnce(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	ref := mailio.Ref{UIDValidity: 1, UID: 1}
@@ -269,18 +269,18 @@ func TestUIDValidityAndOnlyNew(t *testing.T) {
 			return nil, mailio.ErrMessageTooLarge
 		},
 	})
-	if more, err := s.scanOnce(t.Context()); err != nil || more {
+	if more, err := s.scanOnce(t.Context(), nil); err != nil || more {
 		t.Fatalf("initial scan: more=%v, err=%v", more, err)
 	}
 	checkStatus(t, cfg, Status{UIDValidity: 1, LastUID: 100})
 	high, uids = 101, []uint32{1, 100, 101}
-	if _, err := s.scanOnce(t.Context()); err != nil {
+	if _, err := s.scanOnce(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	checkStatus(t, cfg, Status{UIDValidity: 1, LastUID: 101, Pending: 1})
 	// The UID namespace changes. New-only mode never skips a new generation.
 	validity, high, uids = 2, 2, []uint32{1, 2}
-	if _, err := s.scanOnce(t.Context()); err != nil {
+	if _, err := s.scanOnce(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	w := &forwardWorker{service: s}
@@ -301,7 +301,7 @@ func TestFailureExhaustionAndSanitizedErrors(t *testing.T) {
 			return nil, errors.New("SYNTHETIC-SENSITIVE-ERROR")
 		},
 	})
-	if _, err := s.scanOnce(t.Context()); err != nil {
+	if _, err := s.scanOnce(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	w := &forwardWorker{service: s}
@@ -318,13 +318,13 @@ func TestFailureExhaustionAndSanitizedErrors(t *testing.T) {
 	other := mailio.Ref{UIDValidity: 1, UID: 2}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := w.failAttempt(cancelled, job, other, "fetch_failed", "message fetch failed"); !errors.Is(err, context.Canceled) {
+	if err := w.failAttempt(cancelled, job, other, "fetch", "fetch_failed", "message fetch failed", cancelled.Err()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("shutdown error: %v", err)
 	}
 	checkStatus(t, cfg, Status{UIDValidity: 1, LastUID: 2, Failed: 1, Pending: 1})
 	expired, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancelDeadline()
-	if err := w.failAttempt(expired, job, other, "fetch_failed", "message fetch failed"); !errors.Is(err, context.DeadlineExceeded) {
+	if err := w.failAttempt(expired, job, other, "fetch", "fetch_failed", "message fetch failed", expired.Err()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("deadline error: %v", err)
 	}
 	checkStatus(t, cfg, Status{UIDValidity: 1, LastUID: 2, Failed: 2})

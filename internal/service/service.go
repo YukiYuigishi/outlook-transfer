@@ -40,6 +40,7 @@ type MailClient interface {
 type Service struct {
 	cfg     Config
 	mail    MailClient
+	logger  *slog.Logger
 	conn    *sql.DB
 	queries *db.Queries
 	client  *river.Client[*sql.Tx]
@@ -59,6 +60,9 @@ func Open(ctx context.Context, cfg Config, mail MailClient, logger *slog.Logger)
 	if mail == nil {
 		return nil, errors.New("mail client is required")
 	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	conn, err := openDatabase(ctx, cfg.DBPath, false)
 	if err != nil {
 		return nil, err
@@ -76,7 +80,7 @@ func Open(ctx context.Context, cfg Config, mail MailClient, logger *slog.Logger)
 		return nil, fmt.Errorf("bind transfer database: %w", err)
 	}
 	driver := riversqlite.New(conn)
-	migrator, err := rivermigrate.New(driver, nil)
+	migrator, err := rivermigrate.New(driver, &rivermigrate.Config{Logger: logger})
 	if err != nil {
 		return nil, fmt.Errorf("initialize River migrator: %w", err)
 	}
@@ -84,7 +88,7 @@ func Open(ctx context.Context, cfg Config, mail MailClient, logger *slog.Logger)
 		return nil, fmt.Errorf("migrate River database: %w", err)
 	}
 
-	svc := &Service{cfg: cfg, mail: mail, conn: conn, queries: db.New(conn)}
+	svc := &Service{cfg: cfg, mail: mail, logger: logger, conn: conn, queries: db.New(conn)}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &scanWorker{service: svc})
 	river.AddWorker(workers, &forwardWorker{service: svc})

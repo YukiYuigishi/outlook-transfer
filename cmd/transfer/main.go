@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -32,16 +31,17 @@ INITIAL_SYNC=new (default) starts with new mail only; INITIAL_SYNC=all explicitl
 `
 
 func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	err := run(ctx, os.Args[1:], os.Stdout, logger)
 	stop()
 	if err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Fprintln(os.Stderr, "transfer:", err)
+		logger.Error("transfer failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
+func run(ctx context.Context, args []string, out io.Writer, logger *slog.Logger) error {
 	command := "serve"
 	if len(args) > 0 {
 		command = args[0]
@@ -87,7 +87,6 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	if err := cfg.ValidateServe(); err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewTextHandler(diagnostics, nil))
 	return serve(ctx, cfg, credentials, logger)
 }
 
@@ -121,6 +120,6 @@ func serve(ctx context.Context, cfg config.Config, credentials auth.Config, logg
 		return err
 	}
 	defer func() { err = errors.Join(err, svc.Close()) }()
-	logger.Info("forwarding service started")
+	logger.InfoContext(ctx, "forwarding service started")
 	return svc.Run(ctx)
 }

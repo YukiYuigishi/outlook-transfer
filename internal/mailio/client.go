@@ -6,10 +6,8 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
 	"net/mail"
-	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -132,14 +130,14 @@ func (c *Client) token(ctx context.Context) (string, error) {
 	token, err := c.tokens.AccessToken(ctx)
 	if err != nil {
 		// Provider or server errors may include OAuth credentials.
-		return "", safeError(ctx, "obtain OAuth access token", nil)
+		return "", safeError(ctx, "obtain OAuth access token", failure("oauth_error", "token_provider_error"))
 	}
 	if token == "" {
-		return "", errors.New("empty OAuth access token")
+		return "", operationFailure("obtain OAuth access token", "oauth_error", "empty_token")
 	}
 	for i := 0; i < len(token); i++ {
 		if token[i] <= ' ' || token[i] >= 127 {
-			return "", errors.New("invalid OAuth access token")
+			return "", operationFailure("obtain OAuth access token", "oauth_error", "invalid_token")
 		}
 	}
 	return token, nil
@@ -164,21 +162,4 @@ func dial(ctx context.Context, addr string) (net.Conn, func(), error) {
 		}
 	}
 	return conn, cleanup, nil
-}
-
-// Only locally defined operation names and safe status codes are returned. Do
-// not retain remote response text, which may contain message data or secrets.
-func safeError(ctx context.Context, operation string, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	var protocolError *textproto.Error
-	if errors.As(err, &protocolError) && protocolError.Code >= 100 && protocolError.Code <= 599 {
-		return fmt.Errorf("%s failed (SMTP %d)", operation, protocolError.Code)
-	}
-	var netError net.Error
-	if errors.As(err, &netError) && netError.Timeout() {
-		return fmt.Errorf("%s timed out", operation)
-	}
-	return fmt.Errorf("%s failed", operation)
 }
