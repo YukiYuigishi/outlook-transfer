@@ -81,6 +81,7 @@ func classifyError(err error) *diagnosticError {
 		{ErrMessageGone, "message_gone"},
 		{ErrUIDValidityChanged, "uid_validity_changed"},
 		{ErrMessageTooLarge, "message_too_large"},
+		{ErrIdleUnsupported, "idle_unsupported"},
 		{context.Canceled, "canceled"},
 		{context.DeadlineExceeded, "timeout"},
 		{errIMAPResponse, "invalid_response"},

@@ -36,6 +36,10 @@ type mailboxInfo struct {
 const maxScanLimit = 10_000
 
 func (c *Client) openIMAP(ctx context.Context, logger *slog.Logger) (*imapSession, error) {
+	return c.openIMAPWithLifetime(ctx, ctx, logger)
+}
+
+func (c *Client) openIMAPWithLifetime(ctx, lifetime context.Context, logger *slog.Logger) (*imapSession, error) {
 	logger.DebugContext(ctx, "IMAP OAuth token request started")
 	token, err := c.token(ctx)
 	if err != nil {
@@ -43,7 +47,7 @@ func (c *Client) openIMAP(ctx context.Context, logger *slog.Logger) (*imapSessio
 	}
 	logger.DebugContext(ctx, "IMAP OAuth token request completed")
 	logger.DebugContext(ctx, "IMAP connection started")
-	conn, cleanup, err := dial(ctx, c.cfg.IMAPAddr)
+	conn, cleanup, err := dialWithLifetime(ctx, lifetime, c.cfg.IMAPAddr)
 	if err != nil {
 		return nil, safeError(ctx, "connect to IMAP", err)
 	}

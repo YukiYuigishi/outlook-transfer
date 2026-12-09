@@ -21,6 +21,10 @@ import (
 // Status requests must never perform any mail operation.
 type noMail struct{}
 
+func (noMail) Watch(context.Context, string, func()) error {
+	panic("unexpected mailbox watch")
+}
+
 func (noMail) Discover(context.Context, string, mailio.Cursor, uint32, bool) (mailio.ScanResult, error) {
 	panic("unexpected mailbox scan")
 }

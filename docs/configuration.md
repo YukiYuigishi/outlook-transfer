@@ -15,9 +15,9 @@
 | `IMAP_ADDR` | `outlook.office365.com:993` | Microsoft の IMAP TLS エンドポイント。`imap-mail.outlook.com:993` も可 |
 | `SMTP_ADDR` | `smtp.office365.com:587` | Microsoft の SMTP STARTTLS エンドポイント。`smtp-mail.outlook.com:587` も可 |
 | `INITIAL_SYNC` | `new` | 初回走査後の新着のみ。`all` は既存メールも対象 |
-| `POLL_INTERVAL` | `1m` | 走査間隔（`1s`〜`24h`） |
+| `POLL_INTERVAL` | `1m` | IMAP IDLE の通知とは別に行う定期走査の間隔（`1s`〜`24h`） |
 | `IMAP_SCAN_BATCH` | `200` | 1回の走査で調べる UID 範囲の幅（1〜10,000） |
-| `IO_TIMEOUT` | `1m` | IMAP・SMTP 操作のタイムアウト（`1s`〜`15m`） |
+| `IO_TIMEOUT` | `1m` | IMAP・SMTP 操作のタイムアウト（`1s`〜`15m`）。IDLE の通知待ちは対象外 |
 | `JOB_TIMEOUT` | `IO_TIMEOUT` の3倍 | ジョブのタイムアウト。`IO_TIMEOUT` の2倍以上、`1h` 以下 |
 | `MAX_MESSAGE_BYTES` | `20971520` | 取得するメール原文の上限（バイト、既定20 MiB、最大100 MiB） |
 | `LOG_LEVEL` | `info` | JSON ログのレベル（`debug` / `info` / `warn` / `error`） |
