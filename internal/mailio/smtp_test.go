@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestForwardMIME(t *testing.T) {
+func TestForwardFallbackMIME(t *testing.T) {
 	cfg := Config{Email: "source@example.test", Destination: "destination@example.test"}
 	// An encoded subject that contains an attempted header break must stay
 	// a subject, and original MIME bytes (including binary data) must survive.
@@ -64,7 +64,7 @@ func TestForwardMIME(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := io.ReadAll(textPart)
+	text, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, textPart))
 	if err != nil || !bytes.Contains(text, []byte("original.eml")) {
 		t.Fatalf("expected EML attachment instruction, got %q", text)
 	}
