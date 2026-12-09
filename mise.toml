@@ -1,12 +1,18 @@
+min_version = "2026.12.5"
+
 [tools]
 go = "1.27.5"
-staticcheck = "2026.2.2"
-sqlc = "1.31.1"
-"go:github.com/riverqueue/river/cmd/river" = "v0.51.2"
-"github:quarylabs/sqruff" = "0.44.0"
+staticcheck = { version = "2026.2.2", lazy = true }
+sqlc = { version = "1.31.1", lazy = true }
+"go:github.com/riverqueue/river/cmd/river" = { version = "v0.51.2", lazy = true, lazy_bins = ["river"] }
+"github:quarylabs/sqruff" = { version = "0.44.0", lazy = true, lazy_bins = ["sqruff"] }
+jactionlint = { version = "2.7.1", lazy = true }
+pinact = { version = "5.0.2", lazy = true }
 
 [settings]
 go.set_gobin = false
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"]
 
 [env]
 GOTOOLCHAIN = "local"
@@ -28,9 +34,18 @@ run = ["sqruff fix --parsing-errors internal/service", "sqlc generate"]
 description = "Lint SQLite SQL and verify generated sqlc code"
 run = ["sqruff lint --parsing-errors internal/service", "sqlc diff"]
 
+[tasks."fmt:ci"]
+description = "Pin GitHub Actions to commit SHAs"
+run = "pinact run"
+
+[tasks."lint:ci"]
+description = "Verify the mise lockfile, GitHub Actions and SHA pins"
+run = ["mise lock --check", "jactionlint", "pinact run --fix=false --no-api"]
+
 [tasks.lint]
-description = "Run SQL lint, go vet and Staticcheck"
-depends = ["lint:sql"]
+description = "Run SQL and CI lint, go vet and Staticcheck"
+depends = ["lint:sql", "lint:ci"]
+wait_for = ["test"]
 run = ["go vet ./...", "staticcheck ./..."]
 
 [tasks.test]
@@ -39,6 +54,7 @@ run = "go test ./..."
 
 [tasks.build]
 description = "Build commands into bin/"
+wait_for = ["test", "lint"]
 run = ["mkdir -p bin", "go build -o bin/ ./cmd/..."]
 
 [tasks.transfer]
@@ -55,11 +71,12 @@ raw_args = true
 
 [tasks.smoke]
 description = "Verify the health endpoint with apoke"
-run = "go run ./cmd/apoke request /health --expect-status 200"
+depends = ["build"]
+run = "./bin/apoke request /health --expect-status 200"
 
 [tasks.check]
-description = "Run Go and SQL lint, tests, builds and the apoke smoke test"
-depends = ["lint", "test", "build", "smoke"]
+description = "Run lint, tests, builds and the apoke smoke test"
+depends = ["lint", "test", "smoke"]
 
 [tasks."container:build"]
 description = "Build the minimal Linux transfer container"

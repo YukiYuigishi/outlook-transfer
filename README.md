@@ -35,6 +35,7 @@ docker compose exec transfer /transfer status
 ```sh
 mise run check
 mise run fmt:sql
+mise run fmt:ci
 mise run apoke request /health --expect-status 200
 mise run apoke request /status
 ```
