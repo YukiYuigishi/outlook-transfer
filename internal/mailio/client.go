@@ -20,6 +20,7 @@ var (
 	ErrMessageGone        = errors.New("message no longer exists")
 	ErrUIDValidityChanged = errors.New("mailbox UIDVALIDITY changed")
 	ErrMessageTooLarge    = errors.New("message exceeds configured size limit")
+	ErrIdleUnsupported    = errors.New("IMAP IDLE is not supported")
 )
 
 type TokenProvider interface {
@@ -148,14 +149,19 @@ func (c *Client) token(ctx context.Context) (string, error) {
 	return token, nil
 }
 
-// dial arranges to tear down the transport on cancellation even if an IMAP
-// library command changes its individual read or write deadline.
 func dial(ctx context.Context, addr string) (net.Conn, func(), error) {
+	return dialWithLifetime(ctx, ctx, addr)
+}
+
+// dialWithLifetime bounds connection setup with ctx, but arranges to tear down
+// the transport when lifetime is canceled. IDLE can replace the setup deadline
+// without having the setup context close the connection.
+func dialWithLifetime(ctx, lifetime context.Context, addr string) (net.Conn, func(), error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	stop := context.AfterFunc(lifetime, func() { _ = conn.Close() })
 	cleanup := func() {
 		stop()
 		_ = conn.Close()

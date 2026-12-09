@@ -1,8 +1,8 @@
 package mailio
 
-// A deliberately small IMAP4 client for EXAMINE, UID SEARCH and UID FETCH.
-// The only other command is SASL authentication. No mailbox-mutating command
-// is exposed. Unknown response shapes fail without advancing the cursor.
+// A deliberately small IMAP4 client for SASL authentication, CAPABILITY,
+// EXAMINE, UID SEARCH, UID FETCH and IDLE. No mailbox-mutating command is
+// exposed. Unknown response shapes fail without advancing the cursor.
 
 import (
 	"bufio"

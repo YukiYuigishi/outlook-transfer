@@ -21,9 +21,18 @@ import (
 )
 
 type fakeMail struct {
+	watch    func(context.Context, string, func()) error
 	discover func(mailio.Cursor, uint32, bool) (mailio.ScanResult, error)
 	fetch    func(mailio.Ref) ([]byte, error)
 	forward  func([]byte, string) error
+}
+
+func (f fakeMail) Watch(ctx context.Context, mailbox string, notify func()) error {
+	if f.watch != nil {
+		return f.watch(ctx, mailbox, notify)
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func (f fakeMail) Discover(_ context.Context, _ string, cursor mailio.Cursor, limit uint32, onlyNew bool) (mailio.ScanResult, error) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -32,6 +33,9 @@ type Config struct {
 // MailClient separates network operations from the persistent queue so the
 // service can be tested without an account or mail server.
 type MailClient interface {
+	// Watch monitors one IDLE session. It calls notify on readiness and
+	// mailbox changes, and returns on disconnection, renewal or cancellation.
+	Watch(context.Context, string, func()) error
 	Discover(context.Context, string, mailio.Cursor, uint32, bool) (mailio.ScanResult, error)
 	Fetch(context.Context, string, mailio.Ref) ([]byte, error)
 	Forward(context.Context, []byte, string) error
@@ -135,8 +139,9 @@ func validateConfig(cfg Config) error {
 	return nil
 }
 
-// Run blocks until the queue has stopped. When ctx is cancelled, River stops
-// fetching, gives in-flight jobs time to finish and then cancels remaining work.
+// Run blocks until the queue and mailbox watcher have stopped. When ctx is
+// cancelled, River stops fetching, gives in-flight jobs time to finish and
+// then cancels remaining work.
 func (s *Service) Run(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return nil
@@ -147,7 +152,24 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 		return fmt.Errorf("start River client: %w", err)
 	}
+
+	// Keep IMAP reads independent of database writes. EXISTS is a scan hint,
+	// not a message UID. A one-element channel coalesces notification bursts.
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	wake := make(chan struct{}, 1)
+	var watchers sync.WaitGroup
+	watchers.Go(func() {
+		s.watchMailbox(watchCtx, func() {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		})
+	})
+	watchers.Go(func() { s.enqueueIdleScans(watchCtx, wake) })
 	<-s.client.Stopped()
+	cancelWatch()
+	watchers.Wait()
 	if ctx.Err() == nil {
 		return errors.New("river client stopped unexpectedly")
 	}
