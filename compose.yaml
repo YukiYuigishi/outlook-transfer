@@ -1,0 +1,9 @@
+services:
+  transfer:
+    build: .
+    env_file: .env
+    user: "${RUN_UID:-65532}:${RUN_GID:-65532}"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    stop_grace_period: 30s
