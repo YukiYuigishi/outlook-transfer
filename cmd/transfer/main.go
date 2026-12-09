@@ -33,7 +33,7 @@ LOG_LEVEL=debug enables protocol-stage diagnostics without message contents or c
 
 func main() {
 	var level slog.LevelVar
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:], os.Stdout, logger, &level)
 	stop()
