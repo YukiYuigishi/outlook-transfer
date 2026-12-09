@@ -1,6 +1,6 @@
 # outlook-transfer
 
-Microsoft 365 / Outlook.com のメールを IMAP4 と SMTP AUTH（OAuth 2.0）で転送するサービス。本文はローカルに保存しない。
+Microsoft 365 / Outlook.com のメールを IMAP4 と SMTP AUTH（OAuth 2.0）を使用して本文を保存せず転送するサービス。
 
 [![CI](https://github.com/YukiYuigishi/outlook-transfer/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/YukiYuigishi/outlook-transfer/actions/workflows/ci.yaml)
 
