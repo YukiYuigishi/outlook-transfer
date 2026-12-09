@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -34,25 +35,33 @@ type mailboxInfo struct {
 
 const maxScanLimit = 10_000
 
-func (c *Client) openIMAP(ctx context.Context) (*imapSession, error) {
+func (c *Client) openIMAP(ctx context.Context, logger *slog.Logger) (*imapSession, error) {
+	logger.DebugContext(ctx, "IMAP OAuth token request started")
 	token, err := c.token(ctx)
 	if err != nil {
 		return nil, err
 	}
+	logger.DebugContext(ctx, "IMAP OAuth token request completed")
+	logger.DebugContext(ctx, "IMAP connection started")
 	conn, cleanup, err := dial(ctx, c.cfg.IMAPAddr)
 	if err != nil {
 		return nil, safeError(ctx, "connect to IMAP", err)
 	}
+	logger.DebugContext(ctx, "IMAP connection established")
 	secure := tls.Client(conn, tlsConfig(c.imapHost))
+	logger.DebugContext(ctx, "IMAP TLS handshake started")
 	if err := secure.HandshakeContext(ctx); err != nil {
 		cleanup()
 		return nil, safeError(ctx, "IMAP TLS handshake", err)
 	}
+	logger.DebugContext(ctx, "IMAP TLS handshake completed")
 	s := newIMAPSession(secure, cleanup)
+	logger.DebugContext(ctx, "IMAP authentication started")
 	if err := s.authenticate(c.cfg.Email, token); err != nil {
 		s.close()
 		return nil, safeError(ctx, "IMAP authentication", err)
 	}
+	logger.DebugContext(ctx, "IMAP authentication completed")
 	return s, nil
 }
 
@@ -199,19 +208,24 @@ func (c *Client) Discover(ctx context.Context, mailbox string, cursor Cursor, li
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
-	s, err := c.openIMAP(ctx)
+	logger := c.logger.With("mail_operation", "discover")
+	s, err := c.openIMAP(ctx, logger)
 	if err != nil {
 		return ScanResult{}, err
 	}
 	defer s.close()
+	logger.DebugContext(ctx, "IMAP EXAMINE started")
 	data, err := s.examine(mailbox)
 	if err != nil {
 		return ScanResult{}, imapError(ctx, "examine IMAP mailbox", err)
 	}
+	logger.DebugContext(ctx, "IMAP EXAMINE completed", "uid_validity", data.UIDValidity, "uid_next", data.UIDNext)
+	logger.DebugContext(ctx, "IMAP UID search started", "cursor_uid_validity", cursor.UIDValidity, "cursor_last_uid", cursor.LastUID, "limit", limit, "only_new", onlyNew)
 	result, err := s.discover(data, cursor, limit, onlyNew)
 	if err != nil {
 		return ScanResult{}, imapError(ctx, "IMAP UID search", err)
 	}
+	logger.DebugContext(ctx, "IMAP UID search completed", "uid_validity", result.UIDValidity, "last_uid", result.LastUID, "matched_count", len(result.UIDs), "more", result.More)
 	return result, nil
 }
 
@@ -235,9 +249,6 @@ func (s *imapSession) fetchSize(uid uint32) (int64, error) {
 		if f.uid != uid {
 			return invalidResponse("unexpected_fetch_uid")
 		}
-		if size >= 0 && size != f.size {
-			return sizeMismatch("conflicting_message_size", size, f.size)
-		}
 		size = f.size
 		return nil
 	})
@@ -253,7 +264,7 @@ func (s *imapSession) fetchSize(uid uint32) (int64, error) {
 	return size, nil
 }
 
-func (s *imapSession) fetchBody(uid uint32, size, maxBytes int64) ([]byte, error) {
+func (s *imapSession) fetchBody(uid uint32, maxBytes int64) ([]byte, error) {
 	var raw []byte
 	var gotBody bool
 	_, err := s.command(fmt.Sprintf("UID FETCH %d (UID BODY.PEEK[])", uid), uid, maxBytes, func(response imapResponse) error {
@@ -267,9 +278,6 @@ func (s *imapSession) fetchBody(uid uint32, size, maxBytes int64) ([]byte, error
 			}
 			if f.uid != uid {
 				return invalidResponse("unexpected_fetch_uid")
-			}
-			if f.size != size {
-				return sizeMismatch("conflicting_message_size", size, f.size)
 			}
 		}
 		if !f.bodyField {
@@ -287,9 +295,6 @@ func (s *imapSession) fetchBody(uid uint32, size, maxBytes int64) ([]byte, error
 		if !f.hasBody {
 			return invalidResponse("nil_body")
 		}
-		if int64(len(f.body)) != size {
-			return sizeMismatch("body_size_mismatch", size, int64(len(f.body)))
-		}
 		raw, gotBody = f.body, true
 		return nil
 	})
@@ -304,39 +309,52 @@ func (s *imapSession) fetchBody(uid uint32, size, maxBytes int64) ([]byte, error
 	return raw, nil
 }
 
+// Exchange can report an estimated RFC822.SIZE rather than the size of the
+// complete serialized message. Keep the estimate for diagnostics, but enforce
+// the byte limit on the BODY[] literal itself. The parser reads the complete
+// declared literal and requires the exact UID and a successful tagged reply.
+func (c *Client) fetchMessage(ctx context.Context, logger *slog.Logger, s *imapSession, uid uint32) ([]byte, error) {
+	logger.DebugContext(ctx, "IMAP UID size fetch started")
+	size, err := s.fetchSize(uid)
+	if err != nil {
+		return nil, imapError(ctx, "IMAP UID size fetch", err)
+	}
+	logger.DebugContext(ctx, "IMAP UID size fetch completed", "advertised_bytes", size)
+	logger.DebugContext(ctx, "IMAP UID body fetch started", "max_message_bytes", c.cfg.MaxMessageBytes)
+	raw, err := s.fetchBody(uid, c.cfg.MaxMessageBytes)
+	if err != nil {
+		return nil, imapError(ctx, "IMAP UID body fetch", err)
+	}
+	logger.DebugContext(ctx, "IMAP UID body fetch completed", "advertised_bytes", size, "actual_bytes", len(raw), "size_matches", int64(len(raw)) == size)
+	return raw, nil
+}
+
 // Fetch revalidates the UID namespace before reading the exact message. It
-// first checks RFC822.SIZE and then reads BODY.PEEK[] without setting Seen.
+// reads RFC822.SIZE for message existence and diagnostics, then reads
+// BODY.PEEK[] without setting Seen.
 func (c *Client) Fetch(ctx context.Context, mailbox string, ref Ref) ([]byte, error) {
 	if !validMailbox(mailbox) || ref.UIDValidity == 0 || ref.UID == 0 {
 		return nil, operationFailure("examine IMAP mailbox", "invalid_input", "invalid_mailbox_or_message_reference")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
-	s, err := c.openIMAP(ctx)
+	logger := c.logger.With("mail_operation", "fetch", "uid", ref.UID, "uid_validity", ref.UIDValidity)
+	s, err := c.openIMAP(ctx, logger)
 	if err != nil {
 		return nil, err
 	}
 	defer s.close()
+	logger.DebugContext(ctx, "IMAP EXAMINE started")
 	data, err := s.examine(mailbox)
 	if err != nil {
 		return nil, imapError(ctx, "examine IMAP mailbox", err)
 	}
+	logger.DebugContext(ctx, "IMAP EXAMINE completed", "mailbox_uid_validity", data.UIDValidity, "uid_next", data.UIDNext)
 	if data.UIDValidity != ref.UIDValidity {
 		return nil, ErrUIDValidityChanged
 	}
 	if ref.UID >= data.UIDNext {
 		return nil, ErrMessageGone
 	}
-	size, err := s.fetchSize(ref.UID)
-	if err != nil {
-		return nil, imapError(ctx, "IMAP UID size fetch", err)
-	}
-	if size > c.cfg.MaxMessageBytes {
-		return nil, ErrMessageTooLarge
-	}
-	raw, err := s.fetchBody(ref.UID, size, c.cfg.MaxMessageBytes)
-	if err != nil {
-		return nil, imapError(ctx, "IMAP UID body fetch", err)
-	}
-	return raw, nil
+	return c.fetchMessage(ctx, logger, s, ref.UID)
 }

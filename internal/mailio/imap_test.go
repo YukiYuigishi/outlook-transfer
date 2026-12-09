@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestScanWindow(t *testing.T) {
@@ -296,13 +299,61 @@ func TestFetchWire(t *testing.T) {
 			if err != nil || size != int64(len(raw)) {
 				t.Fatalf("size=%d, err=%v", size, err)
 			}
-			body, err := s.fetchBody(12, size, 1024)
+			body, err := s.fetchBody(12, 1024)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(body, raw) {
 				t.Fatal("raw synthetic contents changed during fetch")
 			}
+		})
+	}
+}
+
+func TestFetchEstimatedSize(t *testing.T) {
+	// Use the size discrepancy observed in the field with synthetic content.
+	const privateBody = "synthetic-private-body"
+	raw := bytes.Repeat([]byte(privateBody+"\r\n"), 620)
+	raw = append(raw[:14234], '\r', '\n')
+	for _, advertised := range []int64{62462, 3, int64(len(raw))} {
+		t.Run(fmt.Sprint(advertised), func(t *testing.T) {
+			s := scriptedSession(t, func(r *bufio.Reader, w io.Writer) error {
+				tag, err := expectCommand(r, "UID FETCH 12 (UID RFC822.SIZE)")
+				if err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(w, "* 1 FETCH (UID 12 RFC822.SIZE %d)\r\n%s OK size\r\n", advertised, tag); err != nil {
+					return err
+				}
+				tag, err = expectCommand(r, "UID FETCH 12 (UID BODY.PEEK[])")
+				if err != nil {
+					return err
+				}
+				// The actual complete literal is below the cap, even if
+				// the estimate is larger. UID can follow the literal.
+				_, err = fmt.Fprintf(w, "* 1 FETCH (BODY[] {%d}\r\n%s UID 12 RFC822.SIZE %d)\r\n%s OK fetched\r\n", len(raw), raw, advertised, tag)
+				return err
+			})
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			c, err := New(Config{
+				Email: "source@example.test", Destination: "target@example.test",
+				IMAPAddr: "imap.example.test:993", SMTPAddr: "smtp.example.test:587",
+				MaxMessageBytes: int64(len(raw)),
+			}, testTokenProvider{token: "fake-token"}, logger)
+			require.NoError(t, err)
+			body, err := c.fetchMessage(t.Context(), logger, s, 12)
+			require.NoError(t, err)
+			require.Equal(t, raw, body)
+			require.Contains(t, logs.String(), "IMAP UID size fetch completed")
+			require.Contains(t, logs.String(), "IMAP UID body fetch completed")
+			require.Contains(t, logs.String(), fmt.Sprintf("\"advertised_bytes\":%d", advertised))
+			require.Contains(t, logs.String(), fmt.Sprintf("\"actual_bytes\":%d", len(raw)))
+			require.Contains(t, logs.String(), fmt.Sprintf("\"size_matches\":%t", advertised == int64(len(raw))))
+			require.NotContains(t, logs.String(), privateBody)
+			require.NotContains(t, logs.String(), "source@example.test")
+			require.NotContains(t, logs.String(), "target@example.test")
+			require.NotContains(t, logs.String(), "fake-token")
 		})
 	}
 }
@@ -347,7 +398,7 @@ func TestMalformedBodyResponses(t *testing.T) {
 		{"overflow literal", "* 1 FETCH (UID 12 BODY[] {9223372036854775808}\r\n", "OK"},
 		{"malformed literal", "* 1 FETCH (UID 12 BODY[] {3} tail\r\n", "OK"},
 		{"truncated content", "* 1 FETCH (UID 12 BODY[] {3}\r\nab", ""},
-		{"size mismatch", "* 1 FETCH (UID 12 BODY[] {2}\r\nab)\r\n", "OK"},
+		{"literal overrun", "* 1 FETCH (UID 12 BODY[] {2}\r\nabc)\r\n", "OK"},
 		{"missing body", "* 1 FETCH (UID 12 FLAGS ())\r\n", "OK"},
 		{"nil body", "* 1 FETCH (UID 12 BODY[] NIL)\r\n", "OK"},
 		{"partial body", "* 1 FETCH (UID 12 BODY[]<0> {3}\r\nabc)\r\n", "OK"},
@@ -369,7 +420,7 @@ func TestMalformedBodyResponses(t *testing.T) {
 				_, err = io.WriteString(w, response)
 				return err
 			})
-			raw, err := s.fetchBody(12, 3, 1024)
+			raw, err := s.fetchBody(12, 1024)
 			if err == nil || raw != nil {
 				t.Fatal("malformed body response was accepted")
 			}
@@ -379,6 +430,14 @@ func TestMalformedBodyResponses(t *testing.T) {
 
 func TestOversizeLiteralAbortsWire(t *testing.T) {
 	s := scriptedSession(t, func(r *bufio.Reader, w io.Writer) error {
+		tag, err := expectCommand(r, "UID FETCH 12 (UID RFC822.SIZE)")
+		if err != nil {
+			return err
+		}
+		// An underestimate must never allow reading an oversized literal.
+		if _, err := fmt.Fprintf(w, "* 1 FETCH (UID 12 RFC822.SIZE 42)\r\n%s OK size\r\n", tag); err != nil {
+			return err
+		}
 		if _, err := expectCommand(r, "UID FETCH 12 (UID BODY.PEEK[])"); err != nil {
 			return err
 		}
@@ -392,8 +451,10 @@ func TestOversizeLiteralAbortsWire(t *testing.T) {
 		}
 		return nil
 	})
+	logger := slog.New(slog.DiscardHandler)
+	c := &Client{cfg: Config{MaxMessageBytes: 1024}, logger: logger}
 	start := time.Now()
-	if _, err := s.fetchBody(12, 42, 1024); !errors.Is(err, ErrMessageTooLarge) {
+	if _, err := c.fetchMessage(t.Context(), logger, s, 12); !errors.Is(err, ErrMessageTooLarge) {
 		t.Fatalf("expected oversized message rejection, got %v", err)
 	}
 	if time.Since(start) >= 4*time.Second {
@@ -411,7 +472,7 @@ func TestValidityChangeDuringFetch(t *testing.T) {
 		return err
 	})
 	s.selectedValidity = 7
-	if _, err := s.fetchBody(12, 3, 1024); !errors.Is(err, ErrUIDValidityChanged) {
+	if _, err := s.fetchBody(12, 1024); !errors.Is(err, ErrUIDValidityChanged) {
 		t.Fatalf("did not detect UID namespace change: %v", err)
 	}
 }
@@ -426,7 +487,7 @@ func TestContextCancellationClosesIMAP(t *testing.T) {
 	s := newIMAPSession(clientConn, func() { _ = clientConn.Close() })
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.fetchBody(12, 3, 1024)
+		_, err := s.fetchBody(12, 1024)
 		done <- err
 	}()
 	if _, err := expectCommand(bufio.NewReader(serverConn), "UID FETCH 12 (UID BODY.PEEK[])"); err != nil {

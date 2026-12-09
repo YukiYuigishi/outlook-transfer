@@ -1,9 +1,12 @@
 package config
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func env(values map[string]string) func(string) string {
@@ -22,7 +25,7 @@ func TestDefaults(t *testing.T) {
 	if err := c.ValidateServe(); err != nil {
 		t.Fatal(err)
 	}
-	if !c.OnlyNew || c.Mailbox != "INBOX" || c.BatchSize != 200 || c.JobTimeout != 3*time.Minute {
+	if !c.OnlyNew || c.Mailbox != "INBOX" || c.BatchSize != 200 || c.JobTimeout != 3*time.Minute || c.LogLevel != slog.LevelInfo {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 }
@@ -41,6 +44,7 @@ func TestConfigurationValidation(t *testing.T) {
 		{"IMAP_SCAN_BATCH", "0", "IMAP_SCAN_BATCH"},
 		{"IO_TIMEOUT", "invalid", "IO_TIMEOUT"},
 		{"JOB_TIMEOUT", "1s", "JOB_TIMEOUT"},
+		{"LOG_LEVEL", "verbose", "LOG_LEVEL"},
 	} {
 		t.Run(test.key+"/"+test.value, func(t *testing.T) {
 			values := map[string]string{
@@ -74,6 +78,19 @@ func TestInitialSync(t *testing.T) {
 			if err != nil || c.OnlyNew != test.onlyNew {
 				t.Fatalf("OnlyNew=%v, want %v, err=%v", c.OnlyNew, test.onlyNew, err)
 			}
+		})
+	}
+}
+
+func TestLogLevel(t *testing.T) {
+	for input, expected := range map[string]slog.Level{
+		"": slog.LevelInfo, "DEBUG": slog.LevelDebug, "info": slog.LevelInfo,
+		"warn": slog.LevelWarn, "error": slog.LevelError,
+	} {
+		t.Run(input, func(t *testing.T) {
+			cfg, err := parse(env(map[string]string{"LOG_LEVEL": input}))
+			require.NoError(t, err)
+			require.Equal(t, expected, cfg.LogLevel)
 		})
 	}
 }

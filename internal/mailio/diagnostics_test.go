@@ -111,12 +111,11 @@ func TestIMAPBodyDiagnostics(t *testing.T) {
 			detail:   "unsupported_fetch_attribute",
 		},
 		{
-			name:     "body size mismatch",
-			response: fmt.Sprintf("* 1 FETCH (UID 12 BODY[] {%d}\r\n%s)\r\n", len(privateDiagnosticMarker), privateDiagnosticMarker),
+			name:     "body literal overrun",
+			response: fmt.Sprintf("* 1 FETCH (UID 12 BODY[] {%d}\r\n%s)\r\n", len(privateDiagnosticMarker)-1, privateDiagnosticMarker),
 			status:   "OK",
 			reason:   "invalid_response",
-			detail:   "body_size_mismatch",
-			fields:   map[string]any{"expected_bytes": int64(3), "actual_bytes": int64(len(privateDiagnosticMarker))},
+			detail:   "malformed_fetch_separator",
 		},
 		{
 			name:     "missing body",
@@ -152,7 +151,7 @@ func TestIMAPBodyDiagnostics(t *testing.T) {
 				_, err = io.WriteString(w, response)
 				return err
 			})
-			raw, err := s.fetchBody(12, 3, 1024)
+			raw, err := s.fetchBody(12, 1024)
 			require.Nil(t, raw)
 			fields := map[string]any{"operation": "IMAP UID body fetch", "reason": tt.reason, "detail": tt.detail}
 			for key, value := range tt.fields {

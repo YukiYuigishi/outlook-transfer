@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ type Config struct {
 	BatchSize        uint32
 	MaxMessageBytes  int64
 	OnlyNew          bool
+	LogLevel         slog.Level
 }
 
 // Load accepts an optional .env file. Explicit process environment settings take precedence.
@@ -149,6 +151,18 @@ func parse(getenv func(string) string) (Config, error) {
 	case "all":
 	default:
 		return Config{}, errors.New("INITIAL_SYNC must be all or new")
+	}
+	switch strings.ToLower(value("LOG_LEVEL", "info")) {
+	case "debug":
+		config.LogLevel = slog.LevelDebug
+	case "info":
+		config.LogLevel = slog.LevelInfo
+	case "warn":
+		config.LogLevel = slog.LevelWarn
+	case "error":
+		config.LogLevel = slog.LevelError
+	default:
+		return Config{}, errors.New("LOG_LEVEL must be debug, info, warn, or error")
 	}
 	return config, nil
 }

@@ -28,12 +28,14 @@ Usage:
 Configuration is read from the environment and an optional .env file.
 CLIENT_ID, FORWARD_FROM_EMAIL, and FORWARD_TO_EMAIL select the account and recipient.
 INITIAL_SYNC=new (default) starts with new mail only; INITIAL_SYNC=all explicitly includes existing mail.
+LOG_LEVEL=debug enables protocol-stage diagnostics without message contents or credentials.
 `
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	var level slog.LevelVar
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Stdout, logger)
+	err := run(ctx, os.Args[1:], os.Stdout, logger, &level)
 	stop()
 	if err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("transfer failed", "error", err)
@@ -41,7 +43,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, out io.Writer, logger *slog.Logger) error {
+func run(ctx context.Context, args []string, out io.Writer, logger *slog.Logger, level *slog.LevelVar) error {
 	command := "serve"
 	if len(args) > 0 {
 		command = args[0]
@@ -61,6 +63,7 @@ func run(ctx context.Context, args []string, out io.Writer, logger *slog.Logger)
 	if err != nil {
 		return err
 	}
+	level.Set(cfg.LogLevel)
 	if command == "status" {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -102,7 +105,7 @@ func serve(ctx context.Context, cfg config.Config, credentials auth.Config, logg
 		SMTPAddr:        cfg.SMTPAddr,
 		MaxMessageBytes: cfg.MaxMessageBytes,
 		Timeout:         cfg.IOTimeout,
-	}, tokens)
+	}, tokens, logger.With("component", "mailio"))
 	if err != nil {
 		return err
 	}
@@ -120,6 +123,6 @@ func serve(ctx context.Context, cfg config.Config, credentials auth.Config, logg
 		return err
 	}
 	defer func() { err = errors.Join(err, svc.Close()) }()
-	logger.InfoContext(ctx, "forwarding service started")
+	logger.InfoContext(ctx, "forwarding service started", "log_level", cfg.LogLevel.String())
 	return svc.Run(ctx)
 }

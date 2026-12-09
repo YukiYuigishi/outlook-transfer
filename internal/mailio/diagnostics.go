@@ -54,12 +54,6 @@ func invalidResponse(detail string) *diagnosticError {
 	return &diagnosticError{reason: "invalid_response", detail: detail, cause: errIMAPResponse}
 }
 
-func sizeMismatch(detail string, expected, actual int64) *diagnosticError {
-	err := invalidResponse(detail)
-	err.sizes = &sizeComparison{expected, actual}
-	return err
-}
-
 // A typed nil error may have an Unwrap or Timeout method that dereferences
 // its receiver. Don't call such methods merely to construct a diagnostic.
 func nilError(err error) bool {

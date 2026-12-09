@@ -142,7 +142,7 @@ func TestTokenAndErrorSanitization(t *testing.T) {
 	cfg := Config{Email: "source@example.test", Destination: "target@example.test",
 		IMAPAddr: "imap.example.test:993", SMTPAddr: "smtp.example.test:587"}
 	const privateResponse = "private test payload"
-	c, err := New(cfg, testTokenProvider{err: errors.New(privateResponse)})
+	c, err := New(cfg, testTokenProvider{err: errors.New(privateResponse)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestTokenAndErrorSanitization(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "535") || strings.Contains(err.Error(), privateResponse) {
 		t.Fatal("remote response was not sanitized")
 	}
-	c, _ = New(cfg, testTokenProvider{token: "fake-token\x01invalid-field"})
+	c, _ = New(cfg, testTokenProvider{token: "fake-token\x01invalid-field"}, nil)
 	if _, err := c.token(t.Context()); err == nil {
 		t.Fatal("accepted a token containing control delimiters")
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"net/mail"
 	"strconv"
@@ -37,11 +38,12 @@ type Config struct {
 type Client struct {
 	cfg      Config
 	tokens   TokenProvider
+	logger   *slog.Logger
 	imapHost string
 	smtpHost string
 }
 
-func New(cfg Config, tokens TokenProvider) (*Client, error) {
+func New(cfg Config, tokens TokenProvider, logger *slog.Logger) (*Client, error) {
 	if !validAddress(cfg.Email) {
 		return nil, errors.New("invalid source email address")
 	}
@@ -75,7 +77,10 @@ func New(cfg Config, tokens TokenProvider) (*Client, error) {
 	if cfg.Timeout < 0 {
 		return nil, errors.New("invalid operation timeout")
 	}
-	return &Client{cfg: cfg, tokens: tokens, imapHost: imapHost, smtpHost: smtpHost}, nil
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Client{cfg: cfg, tokens: tokens, logger: logger, imapHost: imapHost, smtpHost: smtpHost}, nil
 }
 
 func validAddress(value string) bool {

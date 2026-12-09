@@ -26,7 +26,7 @@ func TestStructuredWorkerLogs(t *testing.T) {
 	cfg := testConfig(t)
 	// A classified diagnostic from mailio, without making a network connection.
 	client, err := mailio.New(mailio.Config{Email: cfg.SourceEmail, Destination: cfg.DestinationEmail,
-		IMAPAddr: "imap.example.invalid:993", SMTPAddr: "smtp.example.invalid:587"}, rejectedTokenProvider{err: privateErr})
+		IMAPAddr: "imap.example.invalid:993", SMTPAddr: "smtp.example.invalid:587"}, rejectedTokenProvider{err: privateErr}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	_, tokenErr := client.Fetch(t.Context(), cfg.Mailbox, mailio.Ref{UIDValidity: 4, UID: 1})
 	require.Error(t, tokenErr)
