@@ -36,12 +36,33 @@ Docker Compose は `.env` をコンテナの環境変数として渡す。`LOG_L
 
 | Compose 変数 | 既定値 | 内容 |
 | --- | --- | --- |
+| `IMAGE_TAG` | `main` | GHCR イメージのタグ |
 | `RUN_UID` | `65532` | コンテナの実行 UID |
 | `RUN_GID` | `65532` | コンテナの実行 GID |
 
 Compose では `./data` を `/data` に bind mount する。ホストで作成したトークンは所有者だけが読み書きできるため、コンテナの既定 UID でアクセスできない環境では、`RUN_UID` をデータの所有者 UID に合わせて `.env` に一度設定する。必要に応じて `RUN_GID` も設定する。毎回の `docker compose up` で指定する必要はない。既定の実行ユーザーでアクセスできる場合は両方とも省略できる。
 
 コンテナ内の既定パスは `/data/transfer.sqlite3` と `/data/token.json`。パスを変更する場合にも永続化対象のディレクトリをマウントする。
+
+## Container images
+
+GitHub Actions は PR、`main` およびバージョンタグで検証を実行する。`main` またはバージョンタグへの push では、検証に成功すると `ghcr.io/yukiyuigishi/outlook-transfer` に `linux/amd64` と `linux/arm64` のイメージを公開する。
+
+| タグ | 内容 |
+| --- | --- |
+| `main` | `main` の最新ビルド |
+| `1.2.3` | Git タグ `v1.2.3` のリリース |
+| `latest` | 最新の安定版リリース |
+| `sha-…` | コミットを指定したイメージ |
+
+非公開パッケージを取得するには、`read:packages` 権限のある個人用アクセストークン（classic）で `docker login ghcr.io` を実行する。[認証方法](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) を参照。
+
+```sh
+docker compose pull transfer
+docker compose up -d --no-build
+```
+
+使用するタグは `.env` の `IMAGE_TAG` で指定する。ソースからビルドする場合は `docker compose up -d --build` を使用する。
 
 ## Persistent data
 
