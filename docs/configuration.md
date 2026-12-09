@@ -39,7 +39,9 @@ Docker Compose は `.env` をコンテナの環境変数として渡す。`LOG_L
 | `RUN_UID` | `65532` | コンテナの実行 UID |
 | `RUN_GID` | `65532` | コンテナの実行 GID |
 
-ホストで認可して作成した `data/` を使う場合は、所有者に合う UID/GID を指定する。Compose では `./data` を `/data` にマウントする。コンテナ内の既定パスは `/data/transfer.sqlite3` と `/data/token.json`。パスを変更する場合にも永続化対象のディレクトリをマウントする。
+Compose では `./data` を `/data` に bind mount する。ホストで作成したトークンは所有者だけが読み書きできるため、コンテナの既定 UID でアクセスできない環境では、`RUN_UID` をデータの所有者 UID に合わせて `.env` に一度設定する。必要に応じて `RUN_GID` も設定する。毎回の `docker compose up` で指定する必要はない。既定の実行ユーザーでアクセスできる場合は両方とも省略できる。
+
+コンテナ内の既定パスは `/data/transfer.sqlite3` と `/data/token.json`。パスを変更する場合にも永続化対象のディレクトリをマウントする。
 
 ## Persistent data
 

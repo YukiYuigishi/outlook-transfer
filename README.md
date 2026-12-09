@@ -20,7 +20,7 @@ mise run transfer login
 ## Run
 
 ```sh
-RUN_UID="$(id -u)" RUN_GID="$(id -g)" docker compose up -d --build
+docker compose up -d --build
 docker compose logs -f transfer
 docker compose exec transfer /transfer status
 ```
